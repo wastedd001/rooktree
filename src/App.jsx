@@ -76,15 +76,22 @@ function initialWorkspace() {
         if (saved) {
             const parsed = JSON.parse(saved);
             if (parsed?.repertoires?.length) {
+                const repertoires = parsed.repertoires.map((repertoire, index) => {
+                    if (index === 0 && ['White · 1. Nf3', 'White Nf3', 'White · Nf3'].includes(repertoire.name)) {
+                        return { ...repertoire, name: 'Your repertoire' };
+                    }
+                    return repertoire;
+                });
                 return {
                     ...parsed,
+                    repertoires,
                     settings: {
                         darkMode: false,
                         autoCapture: false,
                         explorerSource: 'lichess',
                         ratings: 'all',
                         speeds: ['blitz', 'rapid', 'classical'],
-                        boardTheme: 'brown',
+                        boardTheme: 'blue',
                         analysisArrowColor: '#356b4b',
                         engineDepth: 22,
                         engineVariations: 3,
@@ -92,7 +99,8 @@ function initialWorkspace() {
                         treeZoom: 1,
                         collapsedSidebar: false,
                         appMode: 'build',
-                        ...(parsed.settings || {})
+                        ...(parsed.settings || {}),
+                        boardTheme: parsed.settings?.boardTheme === 'brown' ? 'blue' : (parsed.settings?.boardTheme || 'blue')
                     }
                 };
             }
@@ -101,7 +109,7 @@ function initialWorkspace() {
         console.warn('Could not restore the saved Rooktree workspace.', error);
     }
 
-    const starter = createRepertoire('White · 1. Nf3');
+    const starter = createRepertoire('Your repertoire');
     const starterWithNf3 = { ...addUciLine(starter, starter.rootId, ['g1f3']).repertoire, side: 'white' };
     return {
         repertoires: [starterWithNf3],
@@ -111,7 +119,7 @@ function initialWorkspace() {
             explorerSource: 'lichess',
             ratings: 'all',
             speeds: ['blitz', 'rapid', 'classical'],
-            boardTheme: 'brown',
+            boardTheme: 'blue',
             analysisArrowColor: '#356b4b',
             engineDepth: 22,
             engineVariations: 3,
@@ -199,7 +207,7 @@ function uciToMove(uci) {
     };
 }
 
-function MiniBoard({ fen, size = 56, className = '', boardTheme = 'brown' }) {
+function MiniBoard({ fen, size = 56, className = '', boardTheme = 'blue' }) {
     const elementRef = useRef(null);
     const groundRef = useRef(null);
     const position = fen || START_FEN;
@@ -249,7 +257,7 @@ function Logo({ onClick, asButton = false }) {
         : <div className="brand-lockup">{content}</div>;
 }
 
-function ChessBoard({ fen, orientation, lastMove, onMove, arrows = [], boardTheme = 'brown', arrowColor = '#356b4b', locked = false }) {
+function ChessBoard({ fen, orientation, lastMove, onMove, arrows = [], boardTheme = 'blue', arrowColor = '#356b4b', locked = false }) {
     const elementRef = useRef(null);
     const groundRef = useRef(null);
     const onMoveRef = useRef(onMove);
@@ -342,7 +350,7 @@ function MoveList({ moves, onJump, onDragLine, onCapture }) {
     );
 }
 
-function PracticeMode({ repertoire, progress = {}, onRecord, onResetProgress, boardTheme = 'brown' }) {
+function PracticeMode({ repertoire, progress = {}, onRecord, onResetProgress, boardTheme = 'blue' }) {
     const userColor = repertoire?.side === 'black' ? 'b' : 'w';
     const userSide = userColor === 'w' ? 'White' : 'Black';
     const lines = useMemo(() => collectRepertoireLines(repertoire).filter(line => (
@@ -925,7 +933,7 @@ function App() {
     const [engineAvailable, setEngineAvailable] = useState(null);
     const [engineDepth, setEngineDepth] = useState(() => Number(workspace.settings?.engineDepth || 22));
     const [engineVariations, setEngineVariations] = useState(() => Number(workspace.settings?.engineVariations || 3));
-    const [boardTheme, setBoardTheme] = useState(() => workspace.settings?.boardTheme || 'brown');
+    const [boardTheme, setBoardTheme] = useState(() => workspace.settings?.boardTheme || 'blue');
     const [analysisArrowColor, setAnalysisArrowColor] = useState(() => workspace.settings?.analysisArrowColor || '#356b4b');
     const [analysisWidth, setAnalysisWidth] = useState(() => Number(workspace.settings?.analysisWidth || 520));
     const [workspaceResizing, setWorkspaceResizing] = useState(false);
@@ -936,6 +944,7 @@ function App() {
     const [toast, setToast] = useState('');
     const [showHelp, setShowHelp] = useState(false);
     const [showSettings, setShowSettings] = useState(false);
+    const [confirmDialog, setConfirmDialog] = useState(null);
     const [repertoireModal, setRepertoireModal] = useState(null);
     const [repertoireNameInput, setRepertoireNameInput] = useState('');
     const [repertoireColorInput, setRepertoireColorInput] = useState('#4778e8');
@@ -1085,13 +1094,64 @@ function App() {
 
     const resetTrainingProgress = () => {
         if (!activeRep?.id) return;
-        if (!window.confirm(`Clear all training progress for “${activeRep.name}”? This cannot be undone.`)) return;
-        setWorkspace(previous => {
-            const trainingProgress = { ...(previous.trainingProgress || {}) };
-            delete trainingProgress[activeRep.id];
-            return { ...previous, trainingProgress };
+        setConfirmDialog({
+            kind: 'progress',
+            title: 'Reset training progress?',
+            message: `Clear all saved accuracy, streaks and review positions for “${activeRep.name}”? Your repertoire will not be changed.`,
+            confirmLabel: 'Reset progress'
         });
-        setToast('Training progress cleared');
+    };
+
+    const resetSettings = () => {
+        const defaults = {
+            darkMode: false,
+            autoCapture: false,
+            explorerSource: 'lichess',
+            ratings: 'all',
+            speeds: ['blitz', 'rapid', 'classical'],
+            boardTheme: 'blue',
+            analysisArrowColor: '#356b4b',
+            engineDepth: 22,
+            engineVariations: 3,
+            analysisWidth: 520,
+            treeZoom: 1,
+            collapsedSidebar: false,
+            appMode: 'build',
+            mobileView: 'board',
+            orientation: activeRep?.side === 'black' ? 'black' : 'white'
+        };
+        setWorkspace(previous => ({ ...previous, settings: { ...defaults } }));
+        setCaptureMoves(defaults.autoCapture);
+        setExplorerSource(defaults.explorerSource);
+        setRatingFilter(defaults.ratings);
+        setSpeedFilter(defaults.speeds);
+        setBoardTheme(defaults.boardTheme);
+        setAnalysisArrowColor(defaults.analysisArrowColor);
+        setEngineDepth(defaults.engineDepth);
+        setEngineVariations(defaults.engineVariations);
+        setAnalysisWidth(defaults.analysisWidth);
+        setZoom(defaults.treeZoom);
+        setCollapsedSidebar(defaults.collapsedSidebar);
+        setAppMode(defaults.appMode);
+        setMobileView(defaults.mobileView);
+        setOrientation(defaults.orientation);
+        setConfirmDialog(null);
+        setToast('Settings restored to defaults');
+    };
+
+    const completeConfirmation = () => {
+        if (confirmDialog?.kind === 'progress' && activeRep?.id) {
+            setWorkspace(previous => {
+                const trainingProgress = { ...(previous.trainingProgress || {}) };
+                delete trainingProgress[activeRep.id];
+                return { ...previous, trainingProgress };
+            });
+            setToast('Training progress cleared');
+        } else if (confirmDialog?.kind === 'settings') {
+            resetSettings();
+            return;
+        }
+        setConfirmDialog(null);
     };
 
     const recordTrainingAttempt = (nodeId, correct) => {
@@ -2367,7 +2427,7 @@ function App() {
                         </div>
                         <div className="settings-section">
                             <h3>Repertoire details</h3>
-                            <label className="repertoire-name-field"><span>Name</span><input autoFocus value={repertoireNameInput} onChange={event => setRepertoireNameInput(event.target.value)} placeholder="e.g. White · 1. Nf3" maxLength={60} /></label>
+                            <label className="repertoire-name-field"><span>Name</span><input autoFocus value={repertoireNameInput} onChange={event => setRepertoireNameInput(event.target.value)} placeholder="e.g. Your repertoire" maxLength={60} /></label>
                             <label className="settings-row repertoire-side-field"><span><strong>Repertoire side</strong><small>Which color are you building this repertoire for?</small></span><select className="compact-select settings-select" value={repertoireSideInput} onChange={event => setRepertoireSideInput(event.target.value)}><option value="white">White</option><option value="black">Black</option></select></label>
                             <div className="repertoire-color-field">
                                 <div><strong>Folder color</strong><small>Choose a color to recognize this repertoire</small></div>
@@ -2425,6 +2485,13 @@ function App() {
                                 <button className="secondary-button danger-outline-button" onClick={resetTrainingProgress}><Trash2 size={13} /> Clear</button>
                             </div>
                         </div>
+                        <div className="settings-section settings-reset-section">
+                            <h3>Preferences</h3>
+                            <div className="settings-row training-reset-row">
+                                <span><strong>Reset settings</strong><small>Restore board, appearance, layout and analysis preferences to their defaults. Repertoires and training progress stay untouched.</small></span>
+                                <button className="secondary-button danger-outline-button" onClick={() => setConfirmDialog({ kind: 'settings', title: 'Reset settings?', message: 'Restore all Rooktree settings to their defaults? Your repertoires and training progress will be kept.', confirmLabel: 'Reset settings' })}><RefreshCw size={13} /> Reset</button>
+                            </div>
+                        </div>
                         <div className="settings-section">
                             <h3>Stockfish analysis</h3>
                             <label className="settings-row"><span><strong>Maximum search depth</strong><small>Every visited position is analysed automatically</small></span>
@@ -2440,6 +2507,22 @@ function App() {
                             {!engineAvailable && <p className="settings-note">Stockfish is not installed. Run <code>npm run engine:download</code> in the Rooktree folder, then restart the app. Engine analysis will start automatically once the files are available.</p>}
                         </div>
                         <button className="primary-button full-width" onClick={() => setShowSettings(false)}>Done</button>
+                    </div>
+                </div>
+            )}
+
+            {confirmDialog && (
+                <div className="modal-backdrop confirm-backdrop" onClick={() => setConfirmDialog(null)}>
+                    <div className="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-dialog-title" onClick={event => event.stopPropagation()}>
+                        <div className="confirm-modal-icon"><Trash2 size={19} /></div>
+                        <div className="confirm-modal-copy">
+                            <h2 id="confirm-dialog-title">{confirmDialog.title}</h2>
+                            <p>{confirmDialog.message}</p>
+                        </div>
+                        <div className="modal-actions">
+                            <button className="secondary-button" onClick={() => setConfirmDialog(null)}>Cancel</button>
+                            <button className="primary-button confirm-danger-button" onClick={completeConfirmation}>{confirmDialog.confirmLabel}</button>
+                        </div>
                     </div>
                 </div>
             )}

@@ -3018,3 +3018,62 @@ h1, h2, p { margin-top: 0; }
     border-radius: 12px !important;
     overflow: hidden;
 }
+
+
+/* Rooktree-owned confirmation dialog (never delegates confirmation to the browser). */
+.confirm-backdrop {
+    z-index: 140;
+    align-items: center;
+}
+.confirm-modal {
+    width: min(410px, calc(100vw - 32px));
+    padding: 22px;
+    border: 1px solid #e6ebf3;
+    border-radius: 15px;
+    color: #344158;
+    background: #fff;
+    box-shadow: 0 24px 70px rgba(25, 39, 67, .24);
+    animation: confirm-in .16s ease-out;
+}
+.confirm-modal-icon {
+    width: 40px;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 14px;
+    border: 1px solid #f1dddd;
+    border-radius: 11px;
+    color: #b96c6c;
+    background: #fff6f5;
+}
+.confirm-modal-copy h2 {
+    margin: 0 0 7px;
+    color: #25334a;
+    font-family: Manrope, sans-serif;
+    font-size: 17px;
+    letter-spacing: -.35px;
+}
+.confirm-modal-copy p {
+    margin: 0;
+    color: #8490a2;
+    font-size: 11px;
+    line-height: 1.6;
+}
+.confirm-modal .modal-actions { margin-top: 20px; }
+.confirm-danger-button { background: #c66b6b; }
+.confirm-danger-button:hover { background: #b85b5b; }
+.theme-dark .confirm-modal {
+    color: #dce5f2;
+    border-color: #394960;
+    background: #172235;
+    box-shadow: 0 24px 70px rgba(0,0,0,.52);
+}
+.theme-dark .confirm-modal-copy h2 { color: #e3ebf7; }
+.theme-dark .confirm-modal-copy p { color: #9aa9bf; }
+.theme-dark .confirm-modal-icon { border-color: #5e4048; color: #e0a0a0; background: #33232e; }
+.theme-dark .confirm-danger-button { color: #fff; border-color: #a9535c; background: #a9535c; }
+@keyframes confirm-in {
+    from { opacity: 0; transform: translateY(5px) scale(.99); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}

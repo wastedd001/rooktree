@@ -1,5 +1,13 @@
 # Rooktree — Opening Workbench
 
+## 1.8.9
+
+- Renamed the default starter repertoire to “Your repertoire”. Existing starter workspaces are migrated from the former “White · 1. Nf3” name.
+- Changed the default board palette to blue, including existing workspaces that still had the previous default wood palette.
+- Added a settings reset action that restores preferences without deleting repertoires or training progress.
+- Replaced the browser confirmation for training-progress resets with a Rooktree confirmation dialog.
+
+
 A local-first chess opening repertoire builder. It uses the official Lichess Chessground board, a transposition-aware position graph, Lichess opening explorer data, and an optional Stockfish 19 WASM engine.
 
 ## Run it
