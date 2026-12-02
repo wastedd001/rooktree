@@ -171,7 +171,8 @@ export function getGraph(repertoire) {
     while (queue.length) {
         const from = queue.shift();
         const depth = levels.get(from) || 0;
-        const children = repertoire.nodes[from]?.children || [];
+        const fromNode = repertoire.nodes[from];
+        const children = fromNode?.collapsed ? [] : (fromNode?.children || []);
 
         // The repertoire's child array is insertion ordered. Never sort it:
         // the first line added should stay first in the visible tree.
@@ -191,7 +192,9 @@ export function getGraph(repertoire) {
     const incoming = new Map();
     const edges = [];
     for (const from of order) {
-        for (const edge of repertoire.nodes[from]?.children || []) {
+        const parentNode = repertoire.nodes[from];
+        if (parentNode?.collapsed) continue;
+        for (const edge of parentNode?.children || []) {
             if (!levels.has(edge.to)) continue;
             const fullEdge = { from, ...edge };
             if (!incoming.has(edge.to)) incoming.set(edge.to, []);

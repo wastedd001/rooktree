@@ -174,3 +174,41 @@ The Stockfish variation panel sits above the board window, while the database re
 
 ## 1.8.8
 - Updated the browser tab title to `Rooktree` and added the Rooktree brand mark as the favicon.
+
+
+## Version 1.9.0
+
+- Persisted the Lichess OAuth access token in local storage so the connection survives closing and reopening the browser tab. Existing session-only tokens are migrated on startup; the PKCE verifier remains in session storage.
+- Reorganized Build mode into a square board workspace above a horizontal resize divider and an independently scrollable database area. The central column divider continues to resize the board and database together against the tree.
+- Moved Stockfish analysis and its principal variations into the database area, alongside opening explorer results and move evaluations.
+- Added per-node branch collapse and expand controls. Collapsing hides downstream nodes without deleting or modifying repertoire moves; collapsed state is saved with each repertoire.
+- Changed the root tree label to “Start” and the default analysis-arrow color to the darker Rooktree logo blue.
+
+
+## 1.9.1
+
+- Reworked both workspace splitters to use window-level pointer tracking, immediate layout updates, and reliable release on pointer-up, cancellation, or window blur.
+- Centered the vertical workspace divider by balancing the spacing on both sides.
+- Added dark-mode styling for the board/database divider.
+- Excluded mastered positions (three consecutive correct recalls) from random-position practice and automatically played through mastered turns in full-line practice.
+
+
+## 1.9.2
+
+- Fixed intermittent chessboard click and drag coordinate offsets after resizing or moving the analysis pane.
+- Recalculates Chessground board bounds when the board or its container changes size, on window resize, and immediately before each pointer interaction.
+
+
+## 1.9.3
+
+- Reduced the board tab's surrounding chrome and spacing so more of the analysis workspace is available to the chessboard.
+- Added distinct local move, capture, and castling sound effects, enabled by default with a saved on/off preference in Settings. Sounds are generated locally with Web Audio and do not require network requests or downloaded audio files.
+- Removed hover-preview hide delays. The preview now touches its move node and stays visible only while the pointer is over that node or the preview window itself.
+
+
+## 1.9.4
+
+- Removed the horizontal line below the analysis board while retaining the centered board/database resize handle.
+- Lifted the board corner controls and added breathing room above the card's lower edge.
+- Improved move-sound scheduling so repeated sounds are queued until the shared Web Audio context is running.
+- Added sounds for analysis undo, redo, line navigation, and reset actions, including the sound type of the move being undone. Practice moves, automatic replies, and revealed continuations continue to use the same move/capture/castling sounds.

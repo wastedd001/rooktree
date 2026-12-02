@@ -28,6 +28,7 @@ import {
     LogIn,
     LogOut,
     MoreHorizontal,
+    Minus,
     PanelLeftClose,
     Play,
     Plus,
@@ -62,12 +63,130 @@ import { engineFilesAvailable, LocalEngine } from './engine.js';
 import { beginLichessLogin, completeLichessLogin } from './lichess-auth.js';
 
 const STORAGE_KEY = 'rooktree-workspace-v1';
+const LICHESS_TOKEN_KEY = 'rooktree-lichess-token';
+
+let sharedMoveAudioContext = null;
+let sharedMoveNoiseBuffer = null;
+let sharedMoveAudioResume = null;
+
+function playBoardMoveSound(move, enabled = true) {
+    if (!enabled || typeof window === 'undefined') return;
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+
+    try {
+        if (!sharedMoveAudioContext) sharedMoveAudioContext = new AudioContextClass();
+        const context = sharedMoveAudioContext;
+
+        const scheduleSound = () => {
+            if (context.state !== 'running') return;
+            if (!sharedMoveNoiseBuffer) {
+                const length = Math.max(1, Math.floor(context.sampleRate * 0.065));
+                sharedMoveNoiseBuffer = context.createBuffer(1, length, context.sampleRate);
+                const channel = sharedMoveNoiseBuffer.getChannelData(0);
+                for (let index = 0; index < length; index += 1) {
+                    const fade = 1 - index / length;
+                    channel[index] = (Math.random() * 2 - 1) * fade;
+                }
+            }
+
+            const hit = (at, { tone = 260, cutoff = 2400, volume = 0.17, duration = 0.052 } = {}) => {
+                const noise = context.createBufferSource();
+                noise.buffer = sharedMoveNoiseBuffer;
+                const filter = context.createBiquadFilter();
+                filter.type = 'lowpass';
+                filter.frequency.setValueAtTime(cutoff, at);
+                const noiseGain = context.createGain();
+                noiseGain.gain.setValueAtTime(0.0001, at);
+                noiseGain.gain.exponentialRampToValueAtTime(volume, at + 0.002);
+                noiseGain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+                noise.connect(filter);
+                filter.connect(noiseGain);
+                noiseGain.connect(context.destination);
+                noise.start(at);
+                noise.stop(at + duration + 0.004);
+
+                const oscillator = context.createOscillator();
+                oscillator.type = 'sine';
+                oscillator.frequency.setValueAtTime(tone, at);
+                oscillator.frequency.exponentialRampToValueAtTime(Math.max(55, tone * 0.58), at + duration);
+                const toneGain = context.createGain();
+                toneGain.gain.setValueAtTime(0.0001, at);
+                toneGain.gain.exponentialRampToValueAtTime(volume * 0.34, at + 0.002);
+                toneGain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+                oscillator.connect(toneGain);
+                toneGain.connect(context.destination);
+                oscillator.start(at);
+                oscillator.stop(at + duration + 0.004);
+            };
+
+            const now = context.currentTime + 0.012;
+            const san = String(move?.san || '');
+            if (san.startsWith('O-O')) {
+                hit(now, { tone: 330, cutoff: 2500, volume: 0.15, duration: 0.048 });
+                hit(now + 0.075, { tone: 255, cutoff: 2200, volume: 0.14, duration: 0.052 });
+            } else if (move?.captured) {
+                hit(now, { tone: 175, cutoff: 1500, volume: 0.2, duration: 0.075 });
+                hit(now + 0.012, { tone: 680, cutoff: 3600, volume: 0.065, duration: 0.035 });
+            } else {
+                hit(now, { tone: 275, cutoff: 2600, volume: 0.15, duration: 0.052 });
+            }
+        };
+
+        if (context.state === 'running') {
+            scheduleSound();
+            return;
+        }
+
+        if (!sharedMoveAudioResume) {
+            sharedMoveAudioResume = context.resume().finally(() => {
+                sharedMoveAudioResume = null;
+            });
+        }
+        void sharedMoveAudioResume.then(scheduleSound).catch(() => {
+            sharedMoveAudioResume = null;
+        });
+    } catch (error) {
+        // Audio is an enhancement; blocked or unsupported audio must never interrupt a move.
+    }
+}
+
 function getSavedLichessToken() {
     try {
-        return sessionStorage.getItem('rooktree-lichess-token') || '';
+        const persistentToken = localStorage.getItem(LICHESS_TOKEN_KEY);
+        if (persistentToken) return persistentToken;
+    } catch {
+        // Fall through to the legacy session token if persistent storage is unavailable.
+    }
+    try {
+        const legacyToken = sessionStorage.getItem(LICHESS_TOKEN_KEY) || '';
+        if (legacyToken) {
+            try {
+                localStorage.setItem(LICHESS_TOKEN_KEY, legacyToken);
+                sessionStorage.removeItem(LICHESS_TOKEN_KEY);
+            } catch {
+                // Keep the session token when persistent storage is unavailable.
+            }
+        }
+        return legacyToken;
     } catch {
         return '';
     }
+}
+
+function saveLichessToken(token) {
+    try {
+        localStorage.setItem(LICHESS_TOKEN_KEY, token);
+        sessionStorage.removeItem(LICHESS_TOKEN_KEY);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function removeSavedLichessToken() {
+    try { localStorage.removeItem(LICHESS_TOKEN_KEY); } catch { /* local storage may be disabled */ }
+    try { sessionStorage.removeItem(LICHESS_TOKEN_KEY); } catch { /* session storage may be disabled */ }
 }
 
 function initialWorkspace() {
@@ -88,11 +207,13 @@ function initialWorkspace() {
                     settings: {
                         darkMode: false,
                         autoCapture: false,
+                        moveSounds: true,
                         explorerSource: 'lichess',
                         ratings: 'all',
                         speeds: ['blitz', 'rapid', 'classical'],
                         boardTheme: 'blue',
-                        analysisArrowColor: '#356b4b',
+                        analysisArrowColor: '#4678e8',
+                        boardSize: 680,
                         engineDepth: 22,
                         engineVariations: 3,
                         analysisWidth: 520,
@@ -100,7 +221,9 @@ function initialWorkspace() {
                         collapsedSidebar: false,
                         appMode: 'build',
                         ...(parsed.settings || {}),
-                        boardTheme: parsed.settings?.boardTheme === 'brown' ? 'blue' : (parsed.settings?.boardTheme || 'blue')
+                        boardTheme: parsed.settings?.boardTheme === 'brown' ? 'blue' : (parsed.settings?.boardTheme || 'blue'),
+                        analysisArrowColor: parsed.settings?.analysisArrowColor === '#356b4b' ? '#4678e8' : (parsed.settings?.analysisArrowColor || '#4678e8'),
+                        boardSize: Number(parsed.settings?.boardSize || 680)
                     }
                 };
             }
@@ -116,15 +239,17 @@ function initialWorkspace() {
         activeRepId: starter.id,
         settings: {
             autoCapture: false,
+            moveSounds: true,
             explorerSource: 'lichess',
             ratings: 'all',
             speeds: ['blitz', 'rapid', 'classical'],
             boardTheme: 'blue',
-            analysisArrowColor: '#356b4b',
+            analysisArrowColor: '#4678e8',
             engineDepth: 22,
             engineVariations: 3,
             darkMode: false,
             analysisWidth: 520,
+            boardSize: 680,
             treeZoom: 1,
             collapsedSidebar: false,
             appMode: 'build'
@@ -257,13 +382,13 @@ function Logo({ onClick, asButton = false }) {
         : <div className="brand-lockup">{content}</div>;
 }
 
-function ChessBoard({ fen, orientation, lastMove, onMove, arrows = [], boardTheme = 'blue', arrowColor = '#356b4b', locked = false }) {
+function ChessBoard({ fen, orientation, lastMove, onMove, arrows = [], boardTheme = 'blue', arrowColor = '#4678e8', locked = false }) {
     const elementRef = useRef(null);
     const groundRef = useRef(null);
     const onMoveRef = useRef(onMove);
     onMoveRef.current = onMove;
 
-    const makeConfig = useCallback((currentFen, currentOrientation, currentLastMove, currentArrows = [], currentLocked = false, currentArrowColor = '#356b4b') => {
+    const makeConfig = useCallback((currentFen, currentOrientation, currentLastMove, currentArrows = [], currentLocked = false, currentArrowColor = '#4678e8') => {
         const game = new Chess(currentFen);
         const destinations = new Map();
         for (const move of game.moves({ verbose: true })) {
@@ -302,8 +427,29 @@ function ChessBoard({ fen, orientation, lastMove, onMove, arrows = [], boardThem
 
     useEffect(() => {
         if (!elementRef.current) return undefined;
-        groundRef.current = Chessground(elementRef.current, makeConfig(fen, orientation, lastMove, arrows, locked, arrowColor));
+        const element = elementRef.current;
+        groundRef.current = Chessground(element, makeConfig(fen, orientation, lastMove, arrows, locked, arrowColor));
+
+        const invalidateBounds = () => {
+            // Chessground memoizes the board rect. Clear it when an ancestor moves,
+            // even if the square board itself keeps exactly the same dimensions.
+            groundRef.current?.state?.dom?.bounds?.clear?.();
+        };
+        const resizeObserver = typeof ResizeObserver !== 'undefined'
+            ? new ResizeObserver(invalidateBounds)
+            : null;
+        resizeObserver?.observe(element);
+        if (element.parentElement) resizeObserver?.observe(element.parentElement);
+        const analysisPane = element.closest('.analysis-column');
+        if (analysisPane) resizeObserver?.observe(analysisPane);
+        element.addEventListener('pointerdown', invalidateBounds, true);
+        window.addEventListener('resize', invalidateBounds, { passive: true });
+        invalidateBounds();
+
         return () => {
+            resizeObserver?.disconnect();
+            element.removeEventListener('pointerdown', invalidateBounds, true);
+            window.removeEventListener('resize', invalidateBounds);
             groundRef.current?.destroy?.();
             groundRef.current = null;
         };
@@ -350,17 +496,21 @@ function MoveList({ moves, onJump, onDragLine, onCapture }) {
     );
 }
 
-function PracticeMode({ repertoire, progress = {}, onRecord, onResetProgress, boardTheme = 'blue' }) {
+function PracticeMode({ repertoire, progress = {}, onRecord, onResetProgress, boardTheme = 'blue', moveSounds = true }) {
     const userColor = repertoire?.side === 'black' ? 'b' : 'w';
     const userSide = userColor === 'w' ? 'White' : 'Black';
-    const lines = useMemo(() => collectRepertoireLines(repertoire).filter(line => (
-        line.some(edge => edge.color === userColor)
-    )), [repertoire, userColor]);
+    const isPositionMastered = useCallback(nodeId => (progress?.[nodeId]?.streak || 0) >= 3, [progress]);
+    const lineHasPracticePosition = useCallback(line => line.some((edge, index) => {
+        const sourceId = index === 0 ? repertoire?.rootId : line[index - 1]?.to;
+        const sourceNode = repertoire?.nodes?.[sourceId];
+        return sourceNode?.fen?.split(' ')[1] === userColor && !isPositionMastered(sourceId);
+    }), [repertoire, userColor, isPositionMastered]);
+    const lines = useMemo(() => collectRepertoireLines(repertoire).filter(line => lineHasPracticePosition(line)), [repertoire, lineHasPracticePosition]);
     const graph = useMemo(() => getGraph(repertoire), [repertoire]);
     const graphNodes = useMemo(() => new Map((graph?.nodes || []).map(node => [node.id, node])), [graph]);
     const positionChoices = useMemo(() => Object.values(repertoire?.nodes || {}).filter(node => (
-        node.fen?.split(' ')[1] === userColor && node.children?.some(edge => repertoire.nodes[edge.to])
-    )), [repertoire, userColor]);
+        node.fen?.split(' ')[1] === userColor && node.children?.some(edge => repertoire.nodes[edge.to]) && !isPositionMastered(node.id)
+    )), [repertoire, userColor, isPositionMastered]);
     const [practiceKind, setPracticeKind] = useState('lines');
     const [session, setSession] = useState(null);
     const [feedback, setFeedback] = useState('');
@@ -396,7 +546,10 @@ function PracticeMode({ repertoire, progress = {}, onRecord, onResetProgress, bo
     const startRandomLine = useCallback((avoidLine = null) => {
         if (!lines.length) {
             setSession(null);
-            setFeedback('Add at least one complete line to this repertoire before practising.');
+            const hasSavedLines = collectRepertoireLines(repertoire).length > 0;
+            setFeedback(hasSavedLines
+                ? 'You have mastered every position in these lines. Reset progress to practise them again.'
+                : 'Add at least one complete line to this repertoire before practising.');
             return;
         }
         const avoidSignature = avoidLine ? lineSignature(avoidLine) : null;
@@ -410,7 +563,7 @@ function PracticeMode({ repertoire, progress = {}, onRecord, onResetProgress, bo
     }, [lines, repertoire]);
 
     const advanceLine = useCallback(previousSession => {
-        const remaining = previousSession.remainingLines || [];
+        const remaining = (previousSession.remainingLines || []).filter(line => lineHasPracticePosition(line));
         if (!remaining.length) {
             startRandomLine(previousSession.fullLine);
             return;
@@ -423,12 +576,17 @@ function PracticeMode({ repertoire, progress = {}, onRecord, onResetProgress, bo
         setSession(createLineSession(next.line, nextRemaining, next.prefix));
         setFeedback('Next variation — continue from where this line diverges.');
         setBoardKey(value => value + 1);
-    }, [startRandomLine, repertoire]);
+    }, [startRandomLine, repertoire, lineHasPracticePosition]);
 
     const startRandomPosition = useCallback((avoidId = null) => {
         if (!positionChoices.length) {
             setSession(null);
-            setFeedback(`No ${userSide.toLowerCase()}-to-move positions with saved continuations yet.`);
+            const hasSavedPositions = Object.values(repertoire?.nodes || {}).some(node => (
+                node.fen?.split(' ')[1] === userColor && node.children?.some(edge => repertoire.nodes[edge.to])
+            ));
+            setFeedback(hasSavedPositions
+                ? 'You have mastered every available position. Reset progress to practise them again.'
+                : `No ${userSide.toLowerCase()}-to-move positions with saved continuations yet.`);
             return;
         }
         const choices = positionChoices.length > 1
@@ -450,7 +608,7 @@ function PracticeMode({ repertoire, progress = {}, onRecord, onResetProgress, bo
         });
         setFeedback('Find a move that belongs to your repertoire from this position.');
         setBoardKey(value => value + 1);
-    }, [positionChoices, repertoire, userSide]);
+    }, [positionChoices, repertoire, userSide, userColor]);
 
     useEffect(() => {
         setSession(null);
@@ -458,7 +616,7 @@ function PracticeMode({ repertoire, progress = {}, onRecord, onResetProgress, bo
     }, [repertoire.id]);
 
     useEffect(() => {
-        if (session || (practiceKind === 'lines' && !lines.length) || (practiceKind === 'positions' && !positionChoices.length)) return;
+        if (session) return;
         if (practiceKind === 'lines') startRandomLine();
         else startRandomPosition();
     }, [session, practiceKind, lines.length, positionChoices.length, startRandomLine, startRandomPosition]);
@@ -470,7 +628,7 @@ function PracticeMode({ repertoire, progress = {}, onRecord, onResetProgress, bo
             return undefined;
         }
         const expected = session.line[session.nextIndex];
-        if (session.fen.split(' ')[1] === userColor) return undefined;
+        if (session.fen.split(' ')[1] === userColor && !isPositionMastered(session.nodeId)) return undefined;
         const timer = window.setTimeout(() => {
             const game = new Chess(session.fen);
             const move = game.move(uciToMove(expected.uci));
@@ -479,6 +637,7 @@ function PracticeMode({ repertoire, progress = {}, onRecord, onResetProgress, bo
                 setFeedback('This line contains an invalid move. Moving to the next variation.');
                 return;
             }
+            playBoardMoveSound(move, moveSounds);
             setSession(current => {
                 if (!current || current.boardKey !== session.boardKey) return current;
                 const nextIndex = current.nextIndex + 1;
@@ -494,7 +653,7 @@ function PracticeMode({ repertoire, progress = {}, onRecord, onResetProgress, bo
             });
         }, 360);
         return () => window.clearTimeout(timer);
-    }, [session, userColor]);
+    }, [session, userColor, isPositionMastered, moveSounds]);
 
     useEffect(() => {
         if (!session || session.kind !== 'lines' || !session.completed) return undefined;
@@ -517,6 +676,7 @@ function PracticeMode({ repertoire, progress = {}, onRecord, onResetProgress, bo
                 setFeedback('Could not replay this continuation.');
                 return;
             }
+            playBoardMoveSound(move, moveSounds);
             setSession(current => {
                 if (!current || current.boardKey !== session.boardKey) return current;
                 const revealIndex = current.revealIndex + 1;
@@ -532,7 +692,7 @@ function PracticeMode({ repertoire, progress = {}, onRecord, onResetProgress, bo
             setFeedback(`Remember: ${move.san}`);
         }, 620);
         return () => window.clearTimeout(timer);
-    }, [session]);
+    }, [session, moveSounds]);
 
     useEffect(() => {
         if (!session || session.kind !== 'positions' || !session.completed) return undefined;
@@ -542,13 +702,14 @@ function PracticeMode({ repertoire, progress = {}, onRecord, onResetProgress, bo
 
     const handlePracticeMove = (from, to) => {
         if (!session) return;
-        if (session.completed || session.showingLine || session.fen.split(' ')[1] !== userColor) {
+        if (session.completed || session.showingLine || session.fen.split(' ')[1] !== userColor || isPositionMastered(session.nodeId)) {
             setSession(current => current ? { ...current, boardKey: current.boardKey + 1 } : current);
             return;
         }
         const game = new Chess(session.fen);
         const move = game.move({ from, to, promotion: 'q' });
         if (!move) return;
+        playBoardMoveSound(move, moveSounds);
         const uci = moveToUci(move);
 
         if (session.kind === 'lines') {
@@ -934,9 +1095,11 @@ function App() {
     const [engineDepth, setEngineDepth] = useState(() => Number(workspace.settings?.engineDepth || 22));
     const [engineVariations, setEngineVariations] = useState(() => Number(workspace.settings?.engineVariations || 3));
     const [boardTheme, setBoardTheme] = useState(() => workspace.settings?.boardTheme || 'blue');
-    const [analysisArrowColor, setAnalysisArrowColor] = useState(() => workspace.settings?.analysisArrowColor || '#356b4b');
+    const [analysisArrowColor, setAnalysisArrowColor] = useState(() => workspace.settings?.analysisArrowColor || '#4678e8');
     const [analysisWidth, setAnalysisWidth] = useState(() => Number(workspace.settings?.analysisWidth || 520));
+    const [boardSize, setBoardSize] = useState(() => Number(workspace.settings?.boardSize || 680));
     const [workspaceResizing, setWorkspaceResizing] = useState(false);
+    const [boardResizing, setBoardResizing] = useState(false);
     const [hoveredNode, setHoveredNode] = useState(null);
     const [zoom, setZoom] = useState(() => Number(workspace.settings?.treeZoom || 1));
     const [collapsedSidebar, setCollapsedSidebar] = useState(() => Boolean(workspace.settings?.collapsedSidebar));
@@ -959,14 +1122,20 @@ function App() {
     const databaseAbortRef = useRef(null);
     const treeViewportRef = useRef(null);
     const treePanRef = useRef(null);
-    const hoverPreviewTimeoutRef = useRef(null);
+    const hoverPreviewAnchorRef = useRef(null);
+    const hoverPreviewElementRef = useRef(null);
     const workspaceRef = useRef(null);
+    const analysisColumnRef = useRef(null);
+    const boardCardRef = useRef(null);
+    const boardInnerRef = useRef(null);
+    const splitterDragRef = useRef(null);
     const databaseEngineRef = useRef(null);
     const databaseEvalRunRef = useRef(0);
     const engineRunIdRef = useRef(0);
     const previousAnalysisFenRef = useRef(analysisFen);
     const activeRepSelectionInitializedRef = useRef(false);
     const darkMode = Boolean(workspace.settings?.darkMode);
+    const moveSounds = workspace.settings?.moveSounds !== false;
     const activeRep = workspace.repertoires.find(item => item.id === workspace.activeRepId) || workspace.repertoires[0];
     const graph = useMemo(() => activeRep ? getGraph(activeRep) : null, [activeRep]);
     const selectedNode = activeRep?.nodes?.[selectedNodeId] || activeRep?.nodes?.[activeRep?.rootId];
@@ -986,6 +1155,7 @@ function App() {
             const next = {
                 ...current,
                 analysisWidth,
+                boardSize,
                 treeZoom: zoom,
                 collapsedSidebar,
                 appMode,
@@ -1001,15 +1171,18 @@ function App() {
             });
             return unchanged ? previous : { ...previous, settings: next };
         });
-    }, [analysisWidth, zoom, collapsedSidebar, appMode, mobileView, orientation, explorerSource, ratingFilter, speedFilter]);
+    }, [analysisWidth, boardSize, zoom, collapsedSidebar, appMode, mobileView, orientation, explorerSource, ratingFilter, speedFilter]);
 
     useEffect(() => {
         const fitSplit = () => {
             if (appMode !== 'build') return;
-            const bounds = workspaceRef.current?.getBoundingClientRect();
-            if (!bounds) return;
-            const max = Math.max(320, bounds.width - 38 - 420 - 10);
-            setAnalysisWidth(value => Math.max(320, Math.min(max, value)));
+            const element = workspaceRef.current;
+            const bounds = element?.getBoundingClientRect();
+            if (!element || !bounds) return;
+            const style = window.getComputedStyle(element);
+            const horizontalPadding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+            const max = Math.max(220, bounds.width - horizontalPadding - 420 - 20);
+            setAnalysisWidth(value => Math.max(Math.min(320, max), Math.min(max, value)));
         };
         fitSplit();
         window.addEventListener('resize', fitSplit);
@@ -1041,10 +1214,10 @@ function App() {
     useEffect(() => {
         completeLichessLogin().then(token => {
             if (!token) return;
-            sessionStorage.setItem('rooktree-lichess-token', token);
+            const saved = saveLichessToken(token);
             setLichessToken(token);
             setLichessAuthBusy(false);
-            setToast('Lichess connected');
+            setToast(saved ? 'Lichess connected' : 'Lichess connected, but this browser blocked persistent storage.');
         }).catch(error => {
             setLichessAuthBusy(false);
             setToast(error.message || 'Lichess sign-in failed.');
@@ -1106,14 +1279,16 @@ function App() {
         const defaults = {
             darkMode: false,
             autoCapture: false,
+            moveSounds: true,
             explorerSource: 'lichess',
             ratings: 'all',
             speeds: ['blitz', 'rapid', 'classical'],
             boardTheme: 'blue',
-            analysisArrowColor: '#356b4b',
+            analysisArrowColor: '#4678e8',
             engineDepth: 22,
             engineVariations: 3,
             analysisWidth: 520,
+            boardSize: 680,
             treeZoom: 1,
             collapsedSidebar: false,
             appMode: 'build',
@@ -1130,6 +1305,7 @@ function App() {
         setEngineDepth(defaults.engineDepth);
         setEngineVariations(defaults.engineVariations);
         setAnalysisWidth(defaults.analysisWidth);
+        setBoardSize(defaults.boardSize);
         setZoom(defaults.treeZoom);
         setCollapsedSidebar(defaults.collapsedSidebar);
         setAppMode(defaults.appMode);
@@ -1196,6 +1372,8 @@ function App() {
     const changeSelectedPosition = (nodeId) => {
         if (!activeRep?.nodes?.[nodeId]) return;
         const node = activeRep.nodes[nodeId];
+        const selectedMove = getMoveForTreeNode(nodeId);
+        if (selectedMove) playBoardMoveSound(selectedMove, moveSounds);
         setSelectedNodeId(nodeId);
         setAnalysisBaseNodeId(nodeId);
         setAnalysisFen(node.fen);
@@ -1267,6 +1445,7 @@ function App() {
             const game = new Chess(analysisFen);
             const move = game.move({ from, to, promotion: 'q' });
             if (!move) return;
+            playBoardMoveSound(move, moveSounds);
             const entry = {
                 ...move,
                 before: move.before,
@@ -1306,9 +1485,28 @@ function App() {
         return nodeId;
     };
 
+    const getMoveForTreeNode = nodeId => {
+        const path = getPathToNode(activeRep, nodeId);
+        const edge = path.at(-1);
+        if (!edge) return null;
+        const parentId = path.length > 1 ? path.at(-2).to : activeRep?.rootId;
+        const parentFen = activeRep?.nodes?.[parentId]?.fen || activeRep?.rootFen || START_FEN;
+        try {
+            const game = new Chess(parentFen);
+            return game.move({
+                from: edge.uci.slice(0, 2),
+                to: edge.uci.slice(2, 4),
+                ...(edge.uci.length > 4 ? { promotion: edge.uci[4] } : {})
+            });
+        } catch {
+            return null;
+        }
+    };
+
     const undoAnalysisMove = () => {
         if (analysisMoves.length) {
             const last = analysisMoves.at(-1);
+            playBoardMoveSound(last, moveSounds);
             const nextMoves = analysisMoves.slice(0, -1).map(move => move.uci);
             const replayed = replayUciLine(analysisAnchorFen, nextMoves);
             setAnalysisFen(replayed.fen);
@@ -1321,6 +1519,8 @@ function App() {
         if (analysisBaseNodeId && analysisBaseNodeId !== activeRep?.rootId) {
             const path = getPathToNode(activeRep, analysisBaseNodeId);
             if (!path.length) return;
+            const undoneMove = getMoveForTreeNode(analysisBaseNodeId);
+            if (undoneMove) playBoardMoveSound(undoneMove, moveSounds);
             const parentPath = path.slice(0, -1);
             const replayed = replayUciLine(activeRep.rootFen || START_FEN, parentPath.map(edge => edge.uci));
             setAnalysisBaseNodeId(activeRep.rootId);
@@ -1338,6 +1538,7 @@ function App() {
             const nextUci = [...analysisMoves.map(move => move.uci), redoMoves[0].uci];
             const replayed = replayUciLine(analysisAnchorFen, nextUci);
             if (replayed.moves.length !== nextUci.length) return;
+            playBoardMoveSound(replayed.moves.at(-1), moveSounds);
             setAnalysisFen(replayed.fen);
             setAnalysisMoves(replayed.moves);
             setRedoMoves(previous => previous.slice(1));
@@ -1357,6 +1558,8 @@ function App() {
 
     const jumpToMove = (index) => {
         const replayed = replayUciLine(analysisAnchorFen, analysisMoves.slice(0, index + 1).map(move => move.uci));
+        const soundMove = index < analysisMoves.length - 1 ? analysisMoves.at(-1) : replayed.moves.at(-1);
+        if (soundMove) playBoardMoveSound(soundMove, moveSounds);
         setAnalysisFen(replayed.fen);
         setAnalysisMoves(replayed.moves);
         setRedoMoves([]);
@@ -1370,6 +1573,8 @@ function App() {
             : [];
         const fullLine = [...prefix, ...analysisMoves.map(move => move.uci), ...redoMoves.map(move => move.uci)];
         if (!fullLine.length) return;
+        const undoneMove = analysisMoves.at(-1) || (analysisBaseNodeId && analysisBaseNodeId !== activeRep?.rootId ? getMoveForTreeNode(analysisBaseNodeId) : null);
+        if (undoneMove) playBoardMoveSound(undoneMove, moveSounds);
         const replayed = replayUciLine(activeRep?.rootFen || START_FEN, fullLine);
         setAnalysisBaseNodeId(activeRep?.rootId);
         setSelectedNodeId(activeRep?.rootId);
@@ -1395,6 +1600,7 @@ function App() {
         const allMoves = [...analysisMoves.map(move => move.uci), ...redoMoves.map(move => move.uci), ...(redoMoves.length ? [] : continuation)];
         if (!allMoves.length) return;
         const replayed = replayUciLine(analysisAnchorFen, allMoves);
+        if (replayed.moves.length) playBoardMoveSound(replayed.moves.at(-1), moveSounds);
         setAnalysisFen(replayed.fen);
         setAnalysisMoves(replayed.moves);
         setRedoMoves([]);
@@ -1572,6 +1778,7 @@ function App() {
                 if (importedSettings.ratings) setRatingFilter(importedSettings.ratings);
                 if (Array.isArray(importedSettings.speeds)) setSpeedFilter(importedSettings.speeds);
                 if (Number(importedSettings.analysisWidth)) setAnalysisWidth(Number(importedSettings.analysisWidth));
+                if (Number(importedSettings.boardSize)) setBoardSize(Number(importedSettings.boardSize));
                 if (Number(importedSettings.treeZoom)) setZoom(Number(importedSettings.treeZoom));
                 if (typeof importedSettings.collapsedSidebar === 'boolean') setCollapsedSidebar(importedSettings.collapsedSidebar);
                 if (importedSettings.appMode === 'build' || importedSettings.appMode === 'train') setAppMode(importedSettings.appMode);
@@ -1804,6 +2011,7 @@ function App() {
                 ...(uci.length > 4 ? { promotion: uci[4] } : {})
             });
             if (!move) return;
+            playBoardMoveSound(move, moveSounds);
             const nextMoves = [...analysisMoves, { ...move, before: move.before, after: move.after, uci: moveToUci(move) }];
             setAnalysisFen(game.fen());
             setAnalysisMoves(nextMoves);
@@ -1830,7 +2038,7 @@ function App() {
 
     const logoutOfLichess = () => {
         const token = lichessToken;
-        try { sessionStorage.removeItem('rooktree-lichess-token'); } catch { /* session storage may be disabled */ }
+        removeSavedLichessToken();
         setLichessToken('');
         setDatabase(null);
         setDatabaseError('Sign in with Lichess to load opening database results.');
@@ -1901,6 +2109,8 @@ function App() {
 
     const handleResetAnalysis = () => {
         if (!analysisBaseNodeId || !activeRep?.nodes?.[analysisBaseNodeId]) return;
+        const undoneMove = analysisMoves.at(-1) || (analysisBaseNodeId !== activeRep.rootId ? getMoveForTreeNode(analysisBaseNodeId) : null);
+        if (undoneMove) playBoardMoveSound(undoneMove, moveSounds);
         setAnalysisFen(activeRep.nodes[analysisBaseNodeId].fen);
         setAnalysisMoves([]);
         setRedoMoves([]);
@@ -1975,21 +2185,107 @@ function App() {
         ? analysisMoves.at(-1).san
         : (boardTreeNodeId === activeRep?.rootId ? 'Starting position' : graph?.primaryEdge.get(boardTreeNodeId)?.san || 'Position');
 
-    const resizeWorkspace = event => {
-        const bounds = workspaceRef.current?.getBoundingClientRect();
-        if (!bounds) return;
-        const available = bounds.width - 38 - 420 - 10;
-        const proposed = event.clientX - bounds.left - 20;
-        setAnalysisWidth(Math.max(320, Math.min(available, proposed)));
+    const resizeWorkspace = clientX => {
+        const workspaceElement = workspaceRef.current;
+        const bounds = workspaceElement?.getBoundingClientRect();
+        if (!workspaceElement || !bounds) return;
+        const style = window.getComputedStyle(workspaceElement);
+        const leftPadding = parseFloat(style.paddingLeft) || 0;
+        const rightPadding = parseFloat(style.paddingRight) || 0;
+        const available = Math.max(220, bounds.width - leftPadding - rightPadding - 420 - 20);
+        const proposed = clientX - bounds.left - leftPadding;
+        const value = Math.max(Math.min(320, available), Math.min(available, proposed));
+        workspaceElement.style.gridTemplateColumns = `${value}px 10px minmax(0, 1fr)`;
+        if (splitterDragRef.current) splitterDragRef.current.value = value;
     };
 
-    const startWorkspaceResize = event => {
+    const resizeBoardPanel = clientY => {
+        const column = analysisColumnRef.current;
+        const card = boardCardRef.current;
+        if (!column || !card) return;
+        const columnBounds = column.getBoundingClientRect();
+        const cardBounds = card.getBoundingClientRect();
+        const chromeHeight = splitterDragRef.current?.chromeHeight ?? 110;
+        const maxSize = Math.max(220, Math.min(680, columnBounds.width - 28, columnBounds.height - chromeHeight - 130));
+        const proposed = clientY - cardBounds.top - chromeHeight;
+        const value = Math.max(220, Math.min(maxSize, proposed));
+        column.style.setProperty('--board-size', `${value}px`);
+        if (splitterDragRef.current) splitterDragRef.current.value = value;
+    };
+
+    const finishSplitterDrag = pointerId => {
+        const drag = splitterDragRef.current;
+        if (!drag || (pointerId !== null && pointerId !== undefined && drag.pointerId !== pointerId)) return;
+        window.removeEventListener('pointermove', drag.onMove);
+        window.removeEventListener('pointerup', drag.onUp);
+        window.removeEventListener('pointercancel', drag.onCancel);
+        window.removeEventListener('blur', drag.onBlur);
+        if (drag.kind === 'workspace') {
+            setAnalysisWidth(drag.value);
+            setWorkspaceResizing(false);
+        } else {
+            setBoardSize(drag.value);
+            setBoardResizing(false);
+        }
+        splitterDragRef.current = null;
+    };
+
+    const startSplitterDrag = (event, kind) => {
         event.preventDefault();
-        event.currentTarget.setPointerCapture(event.pointerId);
-        setWorkspaceResizing(true);
-        resizeWorkspace(event);
+        const handle = event.currentTarget;
+        const pointerId = event.pointerId;
+        if (splitterDragRef.current) finishSplitterDrag(null);
+        try { handle.setPointerCapture(pointerId); } catch { /* Window listeners still handle the drag. */ }
+        const cardBounds = boardCardRef.current?.getBoundingClientRect();
+        const boardBounds = boardInnerRef.current?.getBoundingClientRect();
+        const drag = {
+            kind,
+            pointerId,
+            value: kind === 'workspace' ? analysisWidth : boardSize,
+            chromeHeight: cardBounds && boardBounds ? cardBounds.height - boardBounds.height : 110,
+            onMove: moveEvent => {
+                if (moveEvent.pointerId !== pointerId) return;
+                moveEvent.preventDefault();
+                if (kind === 'workspace') resizeWorkspace(moveEvent.clientX);
+                else resizeBoardPanel(moveEvent.clientY);
+            },
+            onUp: upEvent => finishSplitterDrag(upEvent.pointerId),
+            onCancel: cancelEvent => finishSplitterDrag(cancelEvent.pointerId),
+            onBlur: () => finishSplitterDrag(null)
+        };
+        splitterDragRef.current = drag;
+        window.addEventListener('pointermove', drag.onMove, { passive: false });
+        window.addEventListener('pointerup', drag.onUp);
+        window.addEventListener('pointercancel', drag.onCancel);
+        window.addEventListener('blur', drag.onBlur);
+        if (kind === 'workspace') {
+            setWorkspaceResizing(true);
+            resizeWorkspace(event.clientX);
+        } else {
+            setBoardResizing(true);
+            resizeBoardPanel(event.clientY);
+        }
     };
 
+    const startWorkspaceResize = event => startSplitterDrag(event, 'workspace');
+    const startBoardResize = event => startSplitterDrag(event, 'board');
+
+    const toggleTreeBranch = nodeId => {
+        const node = activeRep?.nodes?.[nodeId];
+        if (!node?.children?.length) return;
+        const updated = cloneRepertoire(activeRep);
+        updated.nodes[nodeId].collapsed = !updated.nodes[nodeId].collapsed;
+        updated.updatedAt = Date.now();
+        updateRepertoire(updated);
+    };
+
+    const stopEngineAnalysis = () => {
+        engineRunIdRef.current += 1;
+        engineRef.current?.stop();
+        setEngineBusy(false);
+        setEngineProgress(null);
+        setEngineLiveVariations([]);
+    };
 
     return (
         <div className={`app-shell ${darkMode ? 'theme-dark' : ''}`}>
@@ -2028,10 +2324,10 @@ function App() {
                 />
                 <input ref={fileInputRef} className="visually-hidden" type="file" accept=".pgn,.txt,.json,application/json,text/plain" onChange={handleFileImport} />
 
-                <main className={`workspace ${appMode === 'train' ? 'practice-workspace' : `mobile-view-${mobileView}`} ${workspaceResizing ? 'workspace-resizing' : ''}`} ref={workspaceRef} style={{ gridTemplateColumns: appMode === 'build' ? `${analysisWidth}px 10px minmax(0, 1fr)` : 'minmax(0, 1fr)' }}>
+                <main className={`workspace ${appMode === 'train' ? 'practice-workspace' : `mobile-view-${mobileView}`} ${workspaceResizing ? 'workspace-resizing' : ''} ${boardResizing ? 'board-resizing' : ''}`} ref={workspaceRef} style={{ gridTemplateColumns: appMode === 'build' ? `${analysisWidth}px 10px minmax(0, 1fr)` : 'minmax(0, 1fr)' }}>
                     {appMode === 'build' ? <>
-                    <section className="analysis-column">
-                        <div className="board-card">
+                    <section className="analysis-column" ref={analysisColumnRef} style={{ "--board-size": `${boardSize}px` }}>
+                        <div className="board-card" ref={boardCardRef}>
                             <div className="board-card-top">
                                 <div className="board-position-label">
                                     <span className="position-number">{getMoveNumber()}</span>
@@ -2049,33 +2345,8 @@ function App() {
                                     <button className="plain-icon-button" onClick={copyFen} title="Copy current FEN"><Copy size={15} /></button>
                                 </div>
                             </div>
-                            <div className="engine-lines-card">
-                                <div className="engine-lines-heading">
-                                    <span>STOCKFISH</span>
-                                    <span>{engineBusy ? `Depth ${engineProgress?.depth || '…'}` : `Depth ${engineResult?.info?.depth || engineDepth}`}</span>
-                                </div>
-                                {visibleEngineVariations.slice(0, engineVariations).map((variation, index) => {
-                                    const firstMove = variation.pv?.trim().split(/\s+/)[0];
-                                    return (
-                                        <button className="engine-line-row" key={`${variation.multiPv || index + 1}-${variation.pv}`} onClick={() => firstMove && playUciMove(firstMove)}>
-                                            <span className={`engine-line-dot level-${index + 1}`} />
-                                            <strong>{formatVariationScore(variation)}</strong>
-                                            <span>{getPvSan(analysisFen, variation.pv || '')}</span>
-                                            <ChevronRight size={14} />
-                                        </button>
-                                    );
-                                })}
-                                {!visibleEngineVariations.length && Array.from({ length: engineVariations }, (_, index) => (
-                                    <div className="engine-line-row engine-line-empty" key={`empty-${index}`} aria-hidden="true">
-                                        <span className={`engine-line-dot level-${index + 1}`} />
-                                        <strong />
-                                        <span />
-                                        <span />
-                                    </div>
-                                ))}
-                            </div>
                             <div className="board-stage">
-                                <div className="board-inner">
+                                <div className="board-inner" ref={boardInnerRef}>
                                     <ChessBoard
                                         fen={analysisFen}
                                         orientation={orientation}
@@ -2115,8 +2386,46 @@ function App() {
 
 
 
+                        <div
+                            className={`board-data-splitter ${boardResizing ? 'resizing' : ''}`}
+                            role="separator"
+                            aria-label="Resize board and database panels"
+                            aria-orientation="horizontal"
+                            onPointerDown={startBoardResize}
+                            title="Drag to resize the board and database area"
+                        ><span /></div>
+
                         <div className="data-panel">
-                            <div className="panel-content explorer-panel">
+                            <div className="panel-content explorer-panel database-scroll-content">
+                                    <div className="database-engine-section">
+                                        <div className="database-engine-title">
+                                            <div><span className="eyebrow">POSITION ANALYSIS</span><strong><span className="engine-status-dot" /> Stockfish</strong></div>
+                                            <div className="database-engine-actions">
+                                                <span>{engineBusy ? `Depth ${engineProgress?.depth || '…'}` : engineResult?.info?.depth ? `Depth ${engineResult.info.depth}` : engineStatus}</span>
+                                                {engineBusy ? (
+                                                    <button className="plain-icon-button" onClick={stopEngineAnalysis} title="Stop engine analysis"><X size={14} /></button>
+                                                ) : (
+                                                    <button className="plain-icon-button" onClick={analyzeCurrentPosition} disabled={!engineAvailable} title="Analyse current position"><RefreshCw size={14} /></button>
+                                                )}
+                                            </div>
+                                        </div>
+                                        <div className="engine-lines-card database-engine-card">
+                                            {visibleEngineVariations.slice(0, engineVariations).map((variation, index) => {
+                                                const firstMove = variation.pv?.trim().split(/\s+/)[0];
+                                                return (
+                                                    <button className="engine-line-row" key={`${variation.multiPv || index + 1}-${variation.pv}`} onClick={() => firstMove && playUciMove(firstMove)}>
+                                                        <span className={`engine-line-dot level-${index + 1}`} />
+                                                        <strong>{formatVariationScore(variation)}</strong>
+                                                        <span>{getPvSan(analysisFen, variation.pv || '')}</span>
+                                                        <ChevronRight size={14} />
+                                                    </button>
+                                                );
+                                            })}
+                                            {!visibleEngineVariations.length && (
+                                                <div className="engine-empty-state">{engineAvailable ? 'Analyse this position to see the strongest continuations.' : 'Install Stockfish to enable local position analysis.'}</div>
+                                            )}
+                                        </div>
+                                    </div>
                                     <div className="explorer-toolbar">
                                         <div className="segmented-tabs">
                                             <button className={explorerSource === 'lichess' ? 'active' : ''} onClick={() => setExplorerSource('lichess')}>Lichess</button>
@@ -2193,9 +2502,6 @@ function App() {
                         aria-label="Resize analysis and repertoire panels"
                         aria-orientation="vertical"
                         onPointerDown={startWorkspaceResize}
-                        onPointerMove={event => { if (workspaceResizing) resizeWorkspace(event); }}
-                        onPointerUp={() => setWorkspaceResizing(false)}
-                        onPointerCancel={() => setWorkspaceResizing(false)}
                         onDoubleClick={() => setAnalysisWidth(520)}
                         title="Drag to resize · double-click to reset"
                     ><span /></div>
@@ -2303,16 +2609,17 @@ function App() {
                                     const isSelected = node.id === selectedNodeId;
                                     const isHovered = hoveredNode?.id === node.id;
                                     const incomingCount = node.incoming.length;
-                                    const parentLabel = isRoot ? 'START' : firstParent?.san || 'POSITION';
+                                    const parentLabel = isRoot ? 'Start' : firstParent?.san || 'Position';
                                     const fen = node.fen;
                                     const showHoverPreview = event => {
                                         if (window.matchMedia('(hover: none)').matches) return;
                                         if (event.target?.closest?.('.tree-note-editor')) return;
-                                        if (hoverPreviewTimeoutRef.current) window.clearTimeout(hoverPreviewTimeoutRef.current);
+                                        hoverPreviewAnchorRef.current = event.currentTarget;
                                         if (hoveredNode?.id === node.id) return;
                                         const rect = event.currentTarget.getBoundingClientRect();
                                         const width = 340;
                                         const height = 220;
+                                        const showBelow = rect.bottom + height <= window.innerHeight;
                                         setHoveredNode({
                                             id: node.id,
                                             fen,
@@ -2321,8 +2628,16 @@ function App() {
                                             replies: node.children.length,
                                             incomingCount,
                                             left: Math.max(12, Math.min(window.innerWidth - width - 12, rect.left + rect.width / 2 - width / 2)),
-                                            top: rect.bottom + height < window.innerHeight ? rect.bottom + 10 : Math.max(12, rect.top - height - 10)
+                                            // Touch the move node so there is no invisible gap to cross.
+                                            top: showBelow ? rect.bottom - 1 : Math.max(12, rect.top - height + 1)
                                         });
+                                    };
+                                    const leaveNodePreview = event => {
+                                        const previewRect = hoverPreviewElementRef.current?.getBoundingClientRect();
+                                        const x = event.clientX;
+                                        const y = event.clientY;
+                                        const pointerOverPreview = previewRect && x >= previewRect.left && x <= previewRect.right && y >= previewRect.top && y <= previewRect.bottom;
+                                        if (!pointerOverPreview) setHoveredNode(null);
                                     };
                                     return (
                                         <div
@@ -2331,9 +2646,7 @@ function App() {
                                             style={{ left: node.x, top: node.y, width: graph.nodeWidth, height: graph.nodeHeight, zIndex: expandedNoteId === node.id ? 3000 : undefined }}
                                             onMouseEnter={showHoverPreview}
                                             onMouseMove={showHoverPreview}
-                                            onMouseLeave={() => {
-                                                hoverPreviewTimeoutRef.current = window.setTimeout(() => setHoveredNode(null), 420);
-                                            }}
+                                            onMouseLeave={leaveNodePreview}
                                             data-node-id={node.id}
                                             onDragOver={event => event.preventDefault()}
                                             onDrop={event => handleDrop(event, node.id)}
@@ -2344,7 +2657,16 @@ function App() {
                                                     {incomingCount > 1 && <span className="node-transposition">{incomingCount} transpositions</span>}
                                                 </span>
                                             </button>
-                                            {!isRoot && <button className="node-delete" onClick={() => removeTreeNode(node.id)} title="Remove this position" aria-label={`Delete ${parentLabel}`}><X className="node-delete-x" size={11} strokeWidth={2.8} /></button>}
+                                            {!isRoot && <button className="node-delete" onClick={event => { event.stopPropagation(); removeTreeNode(node.id); }} title="Remove this position" aria-label={`Delete ${parentLabel}`}><X className="node-delete-x" size={11} strokeWidth={2.8} /></button>}
+                                            {node.children?.length > 0 && (
+                                                <button
+                                                    className={`node-collapse ${node.collapsed ? 'is-collapsed' : ''}`}
+                                                    onClick={event => { event.stopPropagation(); toggleTreeBranch(node.id); }}
+                                                    title={node.collapsed ? 'Expand following moves' : 'Collapse following moves'}
+                                                    aria-label={node.collapsed ? 'Expand following moves' : 'Collapse following moves'}
+                                                    aria-expanded={!node.collapsed}
+                                                >{node.collapsed ? <Plus size={10} strokeWidth={2.8} /> : <Minus size={10} strokeWidth={2.8} />}</button>
+                                            )}
                                             {!isRoot && node.note?.trim() && (
                                                 <button
                                                     className="tree-note-toggle has-note"
@@ -2369,7 +2691,7 @@ function App() {
                                     );
                                 })}
                             </div>
-                            {(!graph || graph.nodes.length === 1) && (
+                            {(!graph || (graph.nodes.length === 1 && !(activeRep.nodes?.[activeRep.rootId]?.children?.length))) && (
                                 <div className="tree-empty-hint"><div className="empty-graphic"><GitBranch size={24} /></div><strong>Your repertoire starts here</strong><span>Play moves on the left, capture them automatically, or drag an analysis line into this space.</span></div>
                             )}
                             {dragOverTree && <div className="tree-drop-overlay"><ArrowDownToLine size={22} /> Drop line to add to repertoire</div>}
@@ -2388,6 +2710,7 @@ function App() {
                             onRecord={recordTrainingAttempt}
                             onResetProgress={resetTrainingProgress}
                             boardTheme={boardTheme}
+                            moveSounds={moveSounds}
                         />
                     )}
                 </main>
@@ -2397,8 +2720,14 @@ function App() {
                 <div
                     className={`node-preview floating-preview ${darkMode ? 'theme-dark' : ''}`}
                     style={{ left: hoveredNode.left, top: hoveredNode.top }}
-                    onMouseEnter={() => { if (hoverPreviewTimeoutRef.current) window.clearTimeout(hoverPreviewTimeoutRef.current); }}
-                    onMouseLeave={() => { hoverPreviewTimeoutRef.current = window.setTimeout(() => setHoveredNode(null), 180); }}
+                    ref={hoverPreviewElementRef}
+                    onMouseLeave={event => {
+                        const anchorRect = hoverPreviewAnchorRef.current?.getBoundingClientRect();
+                        const x = event.clientX;
+                        const y = event.clientY;
+                        const pointerOverAnchor = anchorRect && x >= anchorRect.left && x <= anchorRect.right && y >= anchorRect.top && y <= anchorRect.bottom;
+                        if (!pointerOverAnchor) setHoveredNode(null);
+                    }}
                 >
                     <MiniBoard fen={hoveredNode.fen} size={184} boardTheme={boardTheme} />
                     <div className="preview-copy">
@@ -2476,6 +2805,9 @@ function App() {
                             <h3>Study behaviour</h3>
                             <label className="settings-row"><span><strong>Capture moves automatically</strong><small>Save each board move into the active repertoire</small></span>
                                 <input type="checkbox" checked={captureMoves} onChange={event => updateAutoCapture(event.target.checked)} />
+                            </label>
+                            <label className="settings-row"><span><strong>Move sounds</strong><small>Play a sound for moves, captures and castling</small></span>
+                                <input type="checkbox" checked={moveSounds} onChange={event => setSetting('moveSounds', event.target.checked)} />
                             </label>
                         </div>
                         <div className="settings-section">

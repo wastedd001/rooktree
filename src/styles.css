@@ -2807,7 +2807,7 @@ h1, h2, p { margin-top: 0; }
         font-size: 10px;
     }
     .workspace:not(.practice-workspace) {
-        grid-template-columns: minmax(0, 42%) 8px minmax(0, 1fr) !important;
+        grid-template-columns: minmax(0, 42%) 10px minmax(0, 1fr);
         padding: 10px !important;
     }
     .analysis-column, .tree-column { min-width: 0; }
@@ -3076,4 +3076,265 @@ h1, h2, p { margin-top: 0; }
 @keyframes confirm-in {
     from { opacity: 0; transform: translateY(5px) scale(.99); }
     to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+
+/* Rooktree 1.9.0: fixed square board area, independently scrolling database, and collapsible tree branches. */
+.analysis-column {
+    min-height: 0 !important;
+    overflow: hidden !important;
+    padding-right: 10px;
+}
+.board-card {
+    flex: 0 0 auto !important;
+    overflow: visible;
+    padding: 5px 8px 0 !important;
+}
+.board-card > .board-card-top {
+    min-height: 42px;
+    padding: 6px 7px 8px;
+}
+.board-stage {
+    display: flex !important;
+    align-items: center;
+    justify-content: center !important;
+    width: 100%;
+    padding: 0 7px 8px !important;
+    box-sizing: border-box;
+}
+.board-inner {
+    width: min(100%, var(--board-size, 680px), max(220px, calc(100dvh - 400px))) !important;
+    max-width: 100% !important;
+    min-width: 0;
+    height: auto !important;
+    aspect-ratio: 1 / 1;
+    flex: 0 1 auto !important;
+    margin-inline: auto;
+    overflow: hidden;
+    border-radius: 8px;
+    clip-path: inset(0 round 8px);
+}
+.board-inner .cg-wrap,
+.board-inner cg-board {
+    width: 100% !important;
+    height: 100% !important;
+    overflow: hidden;
+    border-radius: 8px;
+}
+.board-data-splitter {
+    flex: 0 0 15px !important;
+    margin: 3px 0 2px !important;
+}
+.data-panel {
+    min-height: 0 !important;
+    flex: 1 1 0 !important;
+    margin-top: 0 !important;
+    overflow: hidden !important;
+}
+.database-scroll-content {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow-y: auto !important;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+}
+.database-engine-section {
+    margin: 0 0 13px;
+    padding: 10px 11px 8px;
+    border: 1px solid #e8edf4;
+    border-radius: 9px;
+    background: #fbfcfe;
+}
+.database-engine-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 5px;
+}
+.database-engine-title > div:first-child { display: flex; flex-direction: column; gap: 3px; }
+.database-engine-title .eyebrow { margin: 0; font-size: 7px; }
+.database-engine-title strong {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #43536e;
+    font-size: 10px;
+}
+.engine-status-dot { width: 6px; height: 6px; border-radius: 50%; background: #4678e8; box-shadow: 0 0 0 3px rgba(70, 120, 232, .11); }
+.database-engine-actions { display: flex; align-items: center; gap: 5px; color: #929eb0; font-size: 8px; white-space: nowrap; }
+.database-engine-actions .plain-icon-button { width: 25px; height: 25px; }
+.database-engine-card {
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+}
+.database-engine-card .engine-line-row {
+    min-height: 28px;
+    grid-template-columns: 7px 43px minmax(0, 1fr) 12px;
+    gap: 7px;
+    padding: 3px 2px;
+    border-top: 1px solid #edf0f5;
+}
+.database-engine-card .engine-line-row:first-child { border-top: 0; }
+.engine-empty-state { padding: 7px 0 2px; color: #98a3b3; font-size: 8.5px; line-height: 1.45; }
+.theme-dark .database-engine-section { border-color: #2b3a51; background: #151f30; }
+.theme-dark .database-engine-title strong { color: #d3deed; }
+.theme-dark .database-engine-actions { color: #94a5bc; }
+.theme-dark .database-engine-card .engine-line-row { border-top-color: #28374d; }
+.theme-dark .engine-empty-state { color: #8fa0b8; }
+
+/* Branch controls use the same compact floating treatment on every node. */
+.node-delete {
+    top: -7px !important;
+    right: auto !important;
+    left: -7px !important;
+    z-index: 8 !important;
+}
+.node-collapse {
+    position: absolute;
+    top: -7px;
+    right: -7px;
+    z-index: 8;
+    width: 18px;
+    height: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 1px solid #dfe6f0;
+    border-radius: 50%;
+    color: #667995;
+    background: #fff;
+    box-shadow: 0 2px 6px rgba(34, 48, 73, .12);
+    opacity: 0;
+    cursor: pointer;
+    transition: opacity .12s ease, color .12s ease, border-color .12s ease, transform .12s ease;
+}
+.tree-node:hover .node-collapse,
+.tree-node:focus-within .node-collapse,
+.tree-node:hover .node-delete,
+.tree-node:focus-within .node-delete { opacity: 1; }
+.node-collapse:hover { color: #416fd2; border-color: #b9c9ed; transform: scale(1.08); }
+.node-collapse.is-collapsed { color: #416fd2; border-color: #bfd0f3; background: #f5f8ff; }
+.theme-dark .node-collapse { color: #a9bad1; border-color: #42526a; background: #1b293e; }
+.theme-dark .node-collapse.is-collapsed { color: #c4d6fa; border-color: #5973a2; background: #243650; }
+.tree-node.root-node .node-label { text-transform: none !important; letter-spacing: 0 !important; font-weight: 700; }
+
+@media (max-width: 760px) {
+    .analysis-column {
+        overflow-x: hidden !important;
+        overflow-y: auto !important;
+        padding-right: 0;
+    }
+    .board-data-splitter { display: none !important; }
+    .data-panel {
+        flex: 0 0 auto !important;
+        min-height: 260px !important;
+        margin-top: 8px !important;
+        overflow: visible !important;
+    }
+    .database-scroll-content {
+        height: auto;
+        overflow: visible !important;
+    }
+    .board-inner {
+        width: min(100%, var(--board-size, 680px), calc(100vw - 72px)) !important;
+        max-width: 100% !important;
+    }
+    .node-collapse { opacity: 1; width: 19px; height: 19px; }
+    .node-delete { opacity: 1; }
+}
+
+/* Rooktree 1.9.1: balanced workspace splitter spacing and dark database divider. */
+@media (min-width: 761px) {
+    .workspace:not(.practice-workspace) > .tree-column {
+        margin-left: 10px;
+    }
+}
+.theme-dark .board-data-splitter::before {
+    background: #2a384e;
+}
+.theme-dark .board-data-splitter span {
+    border-color: #384860;
+    background: #1a2638;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .32);
+}
+.theme-dark .board-data-splitter:hover span,
+.theme-dark .board-data-splitter.resizing span,
+.theme-dark .board-resizing .board-data-splitter span {
+    border-color: #637da9;
+    background: #263752;
+}
+
+
+/* Rooktree 1.9.3: trim board chrome so more of the analysis column is devoted to the board. */
+.board-card {
+    padding: 2px 4px 0 !important;
+}
+.board-card > .board-card-top {
+    min-height: 32px;
+    padding: 3px 4px 5px !important;
+}
+.board-position-label {
+    gap: 5px;
+    font-size: 9px;
+}
+.board-position-label strong { font-size: 10px; }
+.position-number { padding: 2px 5px; font-size: 8.5px; }
+.board-top-actions { gap: 4px; }
+.board-top-actions .small-button,
+.board-top-actions .plain-icon-button {
+    min-height: 23px;
+    height: 23px;
+}
+.board-stage {
+    padding: 0 2px 4px !important;
+}
+.board-inner {
+    width: min(100%, var(--board-size, 680px), max(220px, calc(100dvh - 340px))) !important;
+}
+.board-controls {
+    min-height: 31px;
+    height: 31px;
+    padding: 2px 5px !important;
+    gap: 7px;
+}
+.board-nav-buttons { gap: 4px; }
+.square-button { width: 25px; height: 25px; }
+.capture-toggle { gap: 5px; font-size: 9px; }
+.toggle-track { width: 25px; height: 14px; }
+.toggle-track span { width: 10px; height: 10px; }
+.capture-toggle.enabled .toggle-track span { transform: translateX(11px); }
+.move-strip {
+    padding: 5px 6px 6px !important;
+}
+.move-strip-head {
+    margin-bottom: 4px;
+    font-size: 8px;
+}
+.move-empty { padding: 3px 0 5px; font-size: 9px; }
+.move-token { min-height: 21px; padding: 2px 6px; font-size: 9px; }
+.line-drag-button { min-height: 21px; padding: 2px 6px; font-size: 8.5px; }
+
+/* Hover previews touch their anchor node; there is no delayed hide state. */
+.node-preview.floating-preview { pointer-events: auto; }
+
+/* Rooktree 1.9.4: remove the line below the board and lift its corner controls. */
+.board-card {
+    padding-bottom: 4px !important;
+}
+.board-controls {
+    min-height: 36px !important;
+    height: 36px !important;
+    padding: 2px 6px 7px !important;
+    border-top: 0 !important;
+}
+.board-data-splitter::before {
+    display: none !important;
 }
