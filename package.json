@@ -1,0 +1,24 @@
+{
+  "name": "rooktree-opening-workbench",
+  "private": true,
+  "version": "1.8.8",
+  "type": "module",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "engine:download": "node scripts/download-engine.mjs"
+  },
+  "dependencies": {
+    "@lichess-org/chessground": "9.2.3",
+    "chess.js": "1.4.0",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^6.0.7"
+  }
+}
